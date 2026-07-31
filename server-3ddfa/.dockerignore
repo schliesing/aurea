@@ -1,0 +1,10 @@
+# Nunca entram na imagem: segredos, venv, caches, git.
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.md
+setup.sh
+.codebase-memory/

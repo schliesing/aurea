@@ -1,0 +1,8 @@
+# Microserviço de perfil (CPU). onnxruntime/opencv/numpy/fastapi já presentes no host.
+fastapi>=0.110
+uvicorn[standard]>=0.27
+numpy>=1.26
+opencv-python-headless>=4.9
+onnxruntime>=1.17
+# Backend de visão (68 landmarks 3D em CPU). Habilita a detecção real de perfil:
+insightface>=0.7.3

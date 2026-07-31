@@ -1,0 +1,107 @@
+# ÁUREA (scanner-clinico) — orquestração de produção (molde: /opt/nexus/docker-compose.yml).
+# Kit de blindagem: read_only + tmpfs, cap_drop ALL, no-new-privileges, healthcheck,
+# logging rotacionado, ulimits, restart unless-stopped.
+#
+# Segredos: NUNCA em texto aqui. Vêm do ./server/.env local (chmod 600) via env_file
+# (PHOTO_ENCRYPTION_KEY, JWT_SECRET, STRIPE_SECRET_KEY live, ...).
+#
+# CUTOVER : portas padrão (7611/7620, iguais ao PM2) e só subir DEPOIS de parar os PM2
+#           'scanner-clinico-api' e 'scanner-perfil-3ddfa'.
+# TESTE   : porta alternativa + dados de TESTE, sem tocar no PM2 nem nos dados reais:
+#           AUREA_API_HOST_PORT=7615 AUREA_PERFIL_HOST_PORT=7625 \
+#           AUREA_API_ENV_FILE=./.staging/api.env \
+#           AUREA_PRISMA_DIR=./.staging/prisma AUREA_STORAGE_DIR=./.staging/storage \
+#           docker compose up -d --build
+services:
+  aurea-api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    image: aurea-api:latest
+    env_file:
+      - ${AUREA_API_ENV_FILE:-./server/.env}
+    environment:
+      NODE_ENV: production
+      # Caminhos DETERMINÍSTICOS dentro do container (sobrepõem os relativos do .env):
+      PORT: "7611"
+      DATABASE_URL: "file:/app/prisma/dev.db"
+      STORAGE_DIR: "/app/storage"
+    ports:
+      # host parametrizável: cutover=7611 (após parar PM2) · teste=AUREA_API_HOST_PORT=7615
+      - "127.0.0.1:${AUREA_API_HOST_PORT:-7611}:7611"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      # Banco (dev.db) e fotos cifradas (storage/) persistem no host — dados de produção
+      # SÓ no cutover; no teste apontar p/ .staging (dados de teste).
+      - ${AUREA_PRISMA_DIR:-./server/prisma}:/app/prisma
+      - ${AUREA_STORAGE_DIR:-./server/storage}:/app/storage
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      # Health REAL da API (valida o banco): /api/health devolve 200 só com SELECT 1 ok.
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:7611/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  aurea-perfil:
+    build:
+      context: ./server-3ddfa
+      dockerfile: Dockerfile
+    image: aurea-perfil:latest
+    environment:
+      INSIGHTFACE_MODEL: buffalo_l
+      # nginx fala direto com :7620 (rota /profile-api/) — CORS pode ficar restrito ao site.
+      CORS_ORIGINS: "https://scanner.licitatech.online"
+    ports:
+      # host parametrizável: cutover=7620 (após parar PM2) · teste=AUREA_PERFIL_HOST_PORT=7625
+      - "127.0.0.1:${AUREA_PERFIL_HOST_PORT:-7620}:7620"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      # Modelo insightface (~600MB) MONTADO read-only — sem ele o serviço rebaixa p/
+      # modo degradado, o que é PROIBIDO em produção (healthcheck abaixo pega isso).
+      - ${AUREA_INSIGHTFACE_DIR:-/root/.insightface}:/home/aurea3d/.insightface:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      # NÃO aceitar modo degradado: além do 200, exige model_loaded=true no JSON.
+      # 1ª chamada dispara o load do modelo (CPU, ~10-40s) → timeout/start_period folgados.
+      test: ["CMD", "python", "-c", "import urllib.request,json,sys; d=json.load(urllib.request.urlopen('http://127.0.0.1:7620/health', timeout=50)); sys.exit(0 if d.get('model_loaded') else 1)"]
+      interval: 30s
+      timeout: 55s
+      retries: 3
+      start_period: 120s
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

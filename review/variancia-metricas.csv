@@ -1,0 +1,11 @@
+metrica,media,desvio_padrao,cv_percent,unidade,n_replicas,rot_graus,ruido_frac_largura
+terco_superior_px,101.34820,6.41293,6.328,px,60,5,0.004
+terco_medio_px,212.54146,7.74279,3.643,px,60,5,0.004
+terco_inferior_px,194.77328,7.60259,3.903,px,60,5,0.004
+razao_terco_med_inf,1.09382,0.07400,6.765,ratio,60,5,0.004
+quinto_ratio,0.98731,0.04486,4.544,ratio,60,5,0.004
+ratio_alar,0.93507,0.08037,8.595,ratio,60,5,0.004
+simetria_horizontal_pct,1.88720,0.70776,37.503,%,60,5,0.004
+simetria_combinada_pct,2.97791,0.77904,26.161,%,60,5,0.004
+desvio_mento_mm,2.44288,1.86216,76.228,mm,60,5,0.004
+escala_mm_por_px,0.30771,0.01630,5.296,mm/px,60,5,0.004

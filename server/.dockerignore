@@ -1,0 +1,19 @@
+# Nunca entram na imagem: segredos, dados de produção, deps do host, git.
+.env
+.env.*
+!.env.example
+node_modules/
+# Banco de produção e backups são VOLUME em runtime — jamais bakear na imagem.
+prisma/dev.db
+prisma/dev.db-*
+prisma/*.bak*
+prisma/dev.db.bak*
+# Fotos cifradas de produção = volume em runtime.
+storage/
+# Ruído de dev/docs
+tests/
+scripts/
+*.log
+*.md
+tsconfig.tsbuildinfo
+.codebase-memory/

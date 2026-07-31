@@ -1,0 +1,40 @@
+/* Tokens de tema — claro clínico. SEM modo escuro: app de saúde/estética não usa
+   dark mode (não combina com a identidade visual da área). Componentes só leem var(--token). */
+
+:root {
+  color-scheme: light;
+  --bg: #eef1f4;
+  --panel: #ffffff;
+  --panel-2: #f7f9fb;
+  --panel-3: #eef2f5;
+  --ink: #1d272d;
+  --ink-soft: #56666f;
+  --ink-faint: #8a99a1;
+  --line: #e2e8ec;
+  --line-strong: #cfd8de;
+
+  --accent: #0e7c6b;
+  --accent-ink: #ffffff;
+  --accent-soft: #d9efe9;
+
+  --ok: #1f9d6b;
+  --warn: #d2891c;
+  --bad: #d04a3c;
+  --ok-soft: #e0f3ea;
+  --warn-soft: #f8ecd6;
+  --bad-soft: #f7e2df;
+
+  /* malha / scanner sobre a foto */
+  --mesh: 14, 124, 107; /* rgb p/ rgba() com opacidade do LOD */
+  --mesh-point: 14, 124, 107;
+  --contour: 22, 150, 130;
+  --scan: 14, 124, 107;
+  --grid: 120, 140, 150;
+
+  --shadow: 0 1px 2px rgba(20, 35, 45, 0.06), 0 4px 16px rgba(20, 35, 45, 0.06);
+  --glow: none;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, system-ui, sans-serif;
+}

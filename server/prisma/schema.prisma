@@ -1,0 +1,224 @@
+// Backend do Scanner Clínico. SQLite (trocável p/ Postgres: mudar provider + DATABASE_URL).
+// JSON é guardado como String (SQLite não tem tipo Json nativo no Prisma) — serializar/parsear.
+// Princípio LGPD: a VISÃO roda no cliente; aqui só persistimos, auditamos e criptografamos a foto.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Profissional {
+  id          String     @id @default(uuid())
+  nome         String
+  email        String?    @unique
+  senhaHash    String? // bcrypt; null = conta sem login (legado)
+  role         String     @default("prof") // admin | prof | view
+  ativo        Boolean    @default(true) // conta desativada não loga nem mantém sessão
+  tokenVersion Int        @default(0) // bump invalida todos os JWTs do profissional (rotação de sessão)
+  mustChangePw Boolean    @default(false) // senha provisória (criada/resetada pelo admin) → forçar troca
+  ultimoLogin  DateTime?
+  criadoEm     DateTime   @default(now())
+
+  // Perfil da clínica/profissional — marca os documentos (laudo PDF) com identidade própria.
+  // TODOS opcionais: migração ADITIVA, sem backfill. Profissional sem perfil preenchido
+  // simplesmente não tem branding ainda (o laudo cai no cabeçalho genérico). O logo é a marca
+  // PÚBLICA da clínica (não dado sensível de paciente) → data URL base64 inline, sem cifra.
+  nomeClinica        String? // razão social / nome fantasia
+  cnpj               String?
+  responsavelTecnico String? // nome do profissional responsável
+  registroConselho   String? // CRO/CRM — genérico, aceita os dois
+  telefone           String?
+  endereco           String?
+  emailContato       String?
+  logoDataUrl        String? // logotipo como data URL base64 (embeda direto no jsPDF)
+  perfilCompletoEm   DateTime? // marca o 1º preenchimento — decide se mostra o onboarding
+
+  // Assinatura (Stripe) — TODOS opcionais: migração ADITIVA/nullable, sem backfill. Conta
+  // legada sem assinatura simplesmente fica com tudo null (o billing só bloqueia quando as
+  // chaves do Stripe existem — ver requireActiveSubscription/hasBilling).
+  stripeCustomerId             String?   @unique // Customer do Stripe (1:1 com o profissional)
+  stripeSubscriptionId         String? // assinatura ativa/mais recente
+  subscriptionStatus           String? // none | trialing | active | past_due | canceled | incomplete
+  subscriptionCurrentPeriodEnd DateTime? // fim do período pago atual (espelho do Stripe)
+
+  // Beta-tester (acesso de avaliação) — migração ADITIVA (default/nullable, sem backfill).
+  // Conta temporária, monitorada (BetaAtividade) e amarrada ao PRIMEIRO IP que logar:
+  // betaIpFixado nasce null e é gravado no 1º login bem-sucedido; IP diferente depois disso
+  // é bloqueado no login E por request (requireAuth), porque o JWT dura 12h.
+  betaTester   Boolean   @default(false)
+  betaExpiraEm DateTime? // depois disso a conta não loga nem mantém sessão
+  betaIpFixado String? // null = ainda não fixado; re-emitir o acesso (create-beta.ts) reseta
+
+  pacientes    Paciente[]
+  sessoes      Sessao[]
+}
+
+model Paciente {
+  id             String        @id @default(uuid())
+  // número sequencial legível POR TENANT (a "ficha #47" é a 47ª DESTE profissional, não global —
+  // não vaza o volume da plataforma). Atribuído pela aplicação em transação (ver
+  // proximoNumeroPaciente); a unicidade real é o composto @@unique([profissionalId, numero])
+  // abaixo — dois profissionais podem ter, cada um, a ficha #1.
+  numero         Int
+  // nome do paciente cifrado em repouso (AES-256-GCM). `nome` legado fica nulo nos novos.
+  nome           String? // legado/placeholder — preferir os campos cifrados
+  nomeCifrado    String?
+  nomeIv         String?
+  nomeTag        String?
+  sexo           String        @default("outro") // f | m | outro
+  etnia          String        @default("nao_informado")
+  faixaEtaria    String?
+  dataNascimento String? // ISO 8601 (YYYY-MM-DD), opcional — só para o aviso clínico de idade
+  profissional   Profissional? @relation(fields: [profissionalId], references: [id])
+  profissionalId String?
+  criadoEm       DateTime      @default(now())
+  sessoes        Sessao[]
+
+  // numeração POR TENANT: cada profissional tem sua própria sequência (#1, #2, …).
+  @@unique([profissionalId, numero])
+}
+
+model Sessao {
+  id             String        @id @default(uuid())
+  paciente       Paciente      @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+  pacienteId     String
+  profissional   Profissional? @relation(fields: [profissionalId], references: [id])
+  profissionalId String?
+  status         String        @default("analisada") // analisada | editada | arquivada
+  escalaMm       Float?
+  modelVersion   String?
+  qaFrontal      String? // JSON
+  qaPerfil       String? // JSON
+  consentVersion String?
+  dpiaVersion    String?
+  landmarks      String? // JSON: { frontal:[...], perfil:[...] }
+  metrics        String? // JSON: FacialMetrics
+  edicoes        String? // JSON: WarpEdit[]
+  sugestoes      String? // JSON: Suggestion[] / Hypothesis[]
+  doseBtxU       Float? // snapshot da dose de toxina (U) desta sessão — soma p/ janela de 90d
+  doseAhMl       Float? // snapshot da dose de AH (ml) desta sessão
+  deletarFotosEm DateTime
+  criadoEm       DateTime      @default(now())
+  fotos          Foto[]
+}
+
+model Foto {
+  id         String    @id @default(uuid())
+  sessao     Sessao    @relation(fields: [sessaoId], references: [id], onDelete: Cascade)
+  sessaoId   String
+  vista      String // frontal | perfil-direito | perfil-esquerdo
+  encPath    String // caminho do arquivo criptografado (AES-256-GCM)
+  iv         String // hex
+  tag        String // hex (GCM auth tag)
+  larguraPx  Int?
+  alturaPx   Int?
+  yaw        Float?
+  deletada   Boolean   @default(false)
+  deletadaEm DateTime?
+}
+
+model Consent {
+  id             String   @id @default(uuid())
+  pacienteId     String?
+  profissionalId String?
+  version        String
+  // Consentimentos SEPARADOS por finalidade (LGPD/ANPD: nenhuma finalidade secundária vem
+  // pré-aceita). biometrico + naoDiagnostico são a base para usar; os demais são opcionais.
+  biometrico             Boolean   @default(false) // tratar a imagem facial (dado sensível)
+  naoDiagnostico         Boolean   @default(false) // entende que é apoio, não diagnóstico
+  armazenamentoFoto      Boolean   @default(false) // guardar a foto cifrada no servidor
+  comparacaoLongitudinal Boolean   @default(false) // comparar sessões ao longo do tempo
+  laudo                  Boolean   @default(false) // gerar laudo/documento com a imagem
+  melhoriaModelo         Boolean   @default(false) // uso p/ melhorar o modelo — NUNCA pré-aceito
+  revogadoEm             DateTime? // quando o titular revogou este consentimento
+  ipHash         String?
+  criadoEm       DateTime @default(now())
+}
+
+// Trilha de auditoria imutável encadeada por hash (cada registro inclui o hash do anterior).
+model AuditLog {
+  id                 String   @id @default(uuid())
+  // número sequencial legível (referência humana — "evento #4821"); não interfere no
+  // encadeamento por hash, que segue usando timestampUtc/hashAnterior/hashAtual. Mesma
+  // limitação do Prisma+SQLite de `Paciente.numero`: atribuído pela aplicação, não pelo banco.
+  seq                Int      @unique
+  timestampUtc       DateTime @default(now())
+  action             String // BIOMETRIC_INGESTION | DATA_ACCESS | DELETION | CONSENT_CHANGE | EXPORT | ...
+  dataType           String?
+  pacienteIdHash     String?
+  profissionalIdHash String?
+  purpose            String?
+  ipHash             String?
+  result             String   @default("SUCCESS") // SUCCESS | FAILURE
+  failureReason      String?
+  consentVersion     String?
+  hashAnterior       String
+  hashAtual          String   @unique
+}
+
+// Estado global do sistema (singleton — sempre id="singleton"). Hoje só guarda quando a
+// credencial global (senha-seed ou JWT_SECRET) foi rotacionada pela última vez, pra alertar
+// no admin se o servidor está em produção sem nunca ter rotacionado nada desde o deploy.
+model SystemState {
+  id                        String    @id @default("singleton")
+  credenciaisRotacionadasEm DateTime?
+}
+
+// Anti-força-bruta PERSISTENTE (sobrevive a restart, ao contrário do Map em memória do MVP).
+// Chave = "ip:identificador". Zerado no login bem-sucedido e quando a janela expira; entradas
+// órfãs são varridas pelo job de purga (purgeExpiredLoginAttempts).
+model LoginAttempt {
+  key          String    @id
+  count        Int       @default(0)
+  firstAt      DateTime  @default(now()) // início da janela corrente
+  blockedUntil DateTime? // quando não-nulo e no futuro, o login está bloqueado
+  updatedAt    DateTime  @updatedAt
+}
+
+// Rastro de uso do BETA-TESTER (monitoramento do acesso de avaliação): uma linha por request
+// autenticada de conta betaTester (método, rota sem query, status e IP — nunca corpo/foto).
+// Gravação best-effort no 'finish' da response (jamais derruba a request). Purga além de 30d.
+model BetaAtividade {
+  id             String   @id @default(uuid())
+  profissionalId String
+  metodo         String // GET | POST | PATCH | DELETE ...
+  rota           String // caminho sem query string (ex.: /api/pacientes)
+  status         Int // statusCode final da response
+  erro           String? // mensagem de erro do body quando status >= 400 (se houver)
+  ip             String
+  criadoEm       DateTime @default(now())
+
+  @@index([profissionalId])
+  @@index([criadoEm])
+}
+
+model Procedimento {
+  id             String  @id
+  nome           String
+  categoria      String
+  agente         String
+  regiao         String
+  material       String? // JSON
+  evidencia      String
+  enabledDefault Boolean @default(true)
+}
+
+// Telemetria de USO/RESULTADO (Fase 4 — instrumentação p/ validação). Métricas AGREGÁVEIS e
+// SEM PII de paciente (NUNCA nome/foto/dado do paciente) — só o que sustenta a análise de
+// tempo de consulta, repetição de foto, abandono e uso de features. Segmentável por
+// profissional, jamais por paciente. Varrida pelo job de purga além de 180 dias.
+model TelemetriaEvento {
+  id             String   @id @default(uuid())
+  profissionalId String? // quem gerou (segmentar por profissional; NUNCA identifica paciente)
+  tipo           String // sessao_iniciada | analise_concluida | laudo_emitido | apresentacao | simulacao | sessao_abandonada
+  dados          String? // JSON pequeno e SEM PII (duracaoMs, nCapturas, modo, resolucao, confianca)
+  criadoEm       DateTime @default(now())
+
+  @@index([tipo])
+  @@index([profissionalId])
+  @@index([criadoEm])
+}
